@@ -60,14 +60,25 @@ reviewSchema.statics.getAverageRating = async function(productId) {
   }
 };
 
-// Update rating on save
+// Update rating on save, update, and delete (Mongoose 9 compatible)
 reviewSchema.post('save', async function() {
   await this.constructor.getAverageRating(this.productId);
 });
 
-// Update rating on remove
-reviewSchema.post('remove', async function() {
+reviewSchema.post('deleteOne', { document: true, query: false }, async function() {
   await this.constructor.getAverageRating(this.productId);
+});
+
+reviewSchema.post('findOneAndUpdate', async function(doc) {
+  if (doc) {
+    await doc.constructor.getAverageRating(doc.productId);
+  }
+});
+
+reviewSchema.post('findOneAndDelete', async function(doc) {
+  if (doc) {
+    await doc.constructor.getAverageRating(doc.productId);
+  }
 });
 
 module.exports = mongoose.model('Review', reviewSchema);
