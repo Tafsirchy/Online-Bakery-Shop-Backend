@@ -14,11 +14,13 @@ const productSchema = new mongoose.Schema({
   },
   price: {
     type: Number,
-    required: [true, 'Please add a price']
+    required: [true, 'Please add a price'],
+    min: [0, 'Price cannot be negative']
   },
   discountPrice: {
     type: Number,
-    default: 0
+    default: 0,
+    min: [0, 'Discount price cannot be negative']
   },
   isGlobalOffer: {
     type: Boolean,
@@ -39,11 +41,12 @@ const productSchema = new mongoose.Schema({
   stock: {
     type: Number,
     required: [true, 'Please add stock quantity'],
-    default: 0
+    default: 0,
+    min: [0, 'Stock cannot be negative']
   },
   averageRating: {
     type: Number,
-    min: [1, 'Rating must be at least 1'],
+    min: [0, 'Rating cannot be negative'],
     max: [5, 'Rating cannot be more than 5'],
     default: 0
   },
@@ -62,6 +65,10 @@ const productSchema = new mongoose.Schema({
   isFeatured: {
     type: Boolean,
     default: false
+  },
+  allergens: {
+    type: [String],
+    default: []
   }
 }, {
   timestamps: true,
@@ -69,10 +76,13 @@ const productSchema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
-// Cascade delete reviews
-productSchema.pre('deleteOne', { document: true, query: false }, async function(next) {
+productSchema.index({ category: 1, price: 1 });
+productSchema.index({ isFeatured: 1, createdAt: -1 });
+productSchema.index({ name: 'text', description: 'text' });
+
+// Cascade delete reviews (Mongoose 9 async pre-hook: no `next` callback)
+productSchema.pre('deleteOne', { document: true, query: false }, async function() {
   await this.model('Review').deleteMany({ productId: this._id });
-  next();
 });
 
 // Virtual reviews
