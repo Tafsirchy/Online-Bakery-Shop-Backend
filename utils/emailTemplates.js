@@ -1,215 +1,104 @@
-const brandColor = '#4a3728'; // text-brown
-const brandColorLight = '#f5f0eb'; // cream-highlight
-const brandAccent = '#8a9a5b'; // sage
+const { escapeHtml } = require('../middleware/security.middleware');
 
-const baseEmailStyles = `
-  <style>
-    body {
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-      line-height: 1.6;
-      color: #333333;
-      background-color: #f9f9f9;
-      margin: 0;
-      padding: 0;
-    }
-    .container {
-      max-w-xl: 600px;
-      margin: 0 auto;
-      background-color: #ffffff;
-      border-radius: 8px;
-      overflow: hidden;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-    }
-    .header {
-      background-color: ${brandColorLight};
-      padding: 30px;
-      text-align: center;
-      border-bottom: 3px solid ${brandAccent};
-    }
-    .header h1 {
-      margin: 0;
-      color: ${brandColor};
-      font-family: Georgia, serif;
-      font-size: 28px;
-      letter-spacing: 1px;
-    }
-    .content {
-      padding: 40px 30px;
-    }
-    .content h2 {
-      color: ${brandColor};
-      font-family: Georgia, serif;
-      margin-top: 0;
-    }
-    .btn {
-      display: inline-block;
-      padding: 12px 24px;
-      background-color: ${brandAccent};
-      color: #ffffff;
-      text-decoration: none;
-      font-weight: bold;
-      border-radius: 4px;
-      margin-top: 20px;
-    }
-    .footer {
-      background-color: ${brandColor};
-      color: #ffffff;
-      text-align: center;
-      padding: 20px;
-      font-size: 12px;
-    }
-    .footer p {
-      margin: 5px 0;
-      color: rgba(255,255,255,0.7);
-    }
-    .order-details {
-      background-color: ${brandColorLight};
-      padding: 20px;
-      border-radius: 6px;
-      margin: 20px 0;
-    }
-    .order-details p {
-      margin: 5px 0;
-    }
-  </style>
-`;
+const brandColor = '#4a3728';
+const brandColorLight = '#f7f1e3';
+const brandAccent = '#556332';
 
-exports.welcomeEmailTemplate = (name) => `
-  <!DOCTYPE html>
-  <html>
-  <head>
-    ${baseEmailStyles}
-  </head>
-  <body>
-    <div class="container">
-      <div class="header">
-        <h1>BAKERY & CO.</h1>
-      </div>
-      <div class="content">
-        <h2>Welcome to Bakery & Co., ${name}! 🥐</h2>
-        <p>We are absolutely thrilled to have you join our family of pastry lovers and bread enthusiasts.</p>
-        <p>At Bakery & Co., we believe in the magic of freshly baked goods, made with love and the finest ingredients. Your account is now active, and you're ready to start exploring our daily fresh batches.</p>
-        <a href="${process.env.CLIENT_URL || 'http://localhost:3000'}/products" class="btn">Explore Fresh Bakes</a>
-      </div>
-      <div class="footer">
-        <p>Bakery & Co. &copy; ${new Date().getFullYear()}</p>
-        <p>Artisanal Breads & Pastries</p>
-      </div>
+const baseWrapper = (bodyHtml) => {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bakery &amp; Co.</title>
+</head>
+<body style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;line-height:1.6;color:#4a3728;background-color:#fffbf2;margin:0;padding:24px 12px;">
+  <div style="max-width:600px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e0d5c1;">
+    <div style="background-color:${brandColorLight};padding:28px 24px;text-align:center;border-bottom:3px solid ${brandAccent};">
+      <h1 style="margin:0;color:${brandColor};font-family:Georgia,serif;font-size:26px;letter-spacing:1px;">BAKERY &amp; CO.</h1>
     </div>
-  </body>
-  </html>
-`;
-
-exports.passwordResetTemplate = (resetUrl) => `
-  <!DOCTYPE html>
-  <html>
-  <head>
-    ${baseEmailStyles}
-  </head>
-  <body>
-    <div class="container">
-      <div class="header">
-        <h1>BAKERY & CO.</h1>
-      </div>
-      <div class="content">
-        <h2>Password Reset Request 🔐</h2>
-        <p>We received a request to reset the password for your Bakery & Co. account.</p>
-        <p>If you didn't make this request, you can safely ignore this email. Otherwise, click the button below to set a new password:</p>
-        <a href="${resetUrl}" class="btn">Reset My Password</a>
-        <p style="margin-top: 30px; font-size: 12px; color: #777;">Or copy and paste this link into your browser:<br/>${resetUrl}</p>
-      </div>
-      <div class="footer">
-        <p>Bakery & Co. &copy; ${new Date().getFullYear()}</p>
-      </div>
+    <div style="padding:36px 28px;color:#4a3728;">
+      ${bodyHtml}
     </div>
-  </body>
-  </html>
-`;
-
-exports.orderConfirmationTemplate = (user, order) => `
-  <!DOCTYPE html>
-  <html>
-  <head>
-    ${baseEmailStyles}
-  </head>
-  <body>
-    <div class="container">
-      <div class="header">
-        <h1>BAKERY & CO.</h1>
-      </div>
-      <div class="content">
-        <h2>Order Confirmed! 🥖</h2>
-        <p>Thank you for your order, <strong>${user.name}</strong>!</p>
-        <p>We've received your order and our bakers are getting ready to prepare your delicious treats.</p>
-        
-        <div class="order-details">
-          <p><strong>Order ID:</strong> #${order.trackingId}</p>
-          <p><strong>Date:</strong> ${new Date(order.createdAt).toLocaleDateString()}</p>
-          <p><strong>Payment Method:</strong> ${order.paymentMethod}</p>
-          <p><strong>Total Amount:</strong> ৳${Number(order.finalPrice).toFixed(2)}</p>
-        </div>
-        
-        <p>You can track the status of your order directly from your account dashboard.</p>
-        <a href="${process.env.CLIENT_URL || 'http://localhost:3000'}/customer?tab=orders" class="btn">Track My Order</a>
-      </div>
-      <div class="footer">
-        <p>Bakery & Co. &copy; ${new Date().getFullYear()}</p>
-        <p>If you have any questions, reply to this email.</p>
-      </div>
+    <div style="background-color:${brandColor};color:#fffbf2;text-align:center;padding:20px 24px;font-size:12px;">
+      <p style="margin:4px 0;color:#fffbf2;">Bakery &amp; Co. &copy; ${year}</p>
+      <p style="margin:4px 0;color:#e0d5c1;">Artisanal Breads &amp; Pastries &bull; Dhaka, Bangladesh</p>
     </div>
-  </body>
-  </html>
-`;
+  </div>
+</body>
+</html>`;
+};
+
+const getClientUrl = () => (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
+
+exports.welcomeEmailTemplate = (name) => {
+  const safeName = escapeHtml(name || 'Friend');
+  const shopUrl = `${getClientUrl()}/shop`;
+  return baseWrapper(`
+    <h2 style="color:${brandColor};font-family:Georgia,serif;margin-top:0;">Welcome to Bakery &amp; Co., ${safeName}!</h2>
+    <p>We are thrilled to welcome you to our community of bread and pastry lovers.</p>
+    <p>Your account is active and ready. Explore today's freshly baked loaves, pastries, and celebration cakes.</p>
+    <a href="${escapeHtml(shopUrl)}" style="display:inline-block;padding:12px 24px;background-color:${brandAccent};color:#ffffff;text-decoration:none;font-weight:bold;border-radius:8px;margin-top:16px;">Explore Fresh Bakes</a>
+  `);
+};
+
+exports.passwordResetTemplate = (resetUrl) => {
+  const safeUrl = escapeHtml(resetUrl);
+  return baseWrapper(`
+    <h2 style="color:${brandColor};font-family:Georgia,serif;margin-top:0;">Password Reset Request</h2>
+    <p>We received a request to reset the password for your Bakery &amp; Co. account.</p>
+    <p>If you did not request this, you can safely ignore this email. This link expires in 10 minutes.</p>
+    <a href="${safeUrl}" style="display:inline-block;padding:12px 24px;background-color:${brandAccent};color:#ffffff;text-decoration:none;font-weight:bold;border-radius:8px;margin-top:16px;">Reset My Password</a>
+    <p style="margin-top:24px;font-size:12px;color:#63554a;word-break:break-all;">Or copy and paste this link:<br/>${safeUrl}</p>
+  `);
+};
+
+exports.orderConfirmationTemplate = (user, order) => {
+  const safeName = escapeHtml(user?.name || 'Valued Customer');
+  const safeTracking = escapeHtml(order?.trackingId || '');
+  const safeMethod = escapeHtml(order?.paymentMethod || '');
+  const orderDate = order?.createdAt ? new Date(order.createdAt).toLocaleDateString() : new Date().toLocaleDateString();
+  const trackUrl = `${getClientUrl()}/customer?tab=orders`;
+
+  return baseWrapper(`
+    <h2 style="color:${brandColor};font-family:Georgia,serif;margin-top:0;">Order Confirmed!</h2>
+    <p>Thank you for your order, <strong>${safeName}</strong>!</p>
+    <p>Our bakers have received your request and are preparing your fresh batch.</p>
+    <div style="background-color:${brandColorLight};padding:18px;border-radius:8px;margin:20px 0;">
+      <p style="margin:6px 0;"><strong>Order ID:</strong> #${safeTracking}</p>
+      <p style="margin:6px 0;"><strong>Date:</strong> ${escapeHtml(orderDate)}</p>
+      <p style="margin:6px 0;"><strong>Payment Method:</strong> ${safeMethod}</p>
+      <p style="margin:6px 0;"><strong>Total Amount:</strong> &#2547;${Number(order?.finalPrice || 0).toFixed(2)}</p>
+    </div>
+    <p>You can track your order anytime from your customer dashboard.</p>
+    <a href="${escapeHtml(trackUrl)}" style="display:inline-block;padding:12px 24px;background-color:${brandAccent};color:#ffffff;text-decoration:none;font-weight:bold;border-radius:8px;margin-top:12px;">Track My Order</a>
+  `);
+};
 
 exports.orderStatusUpdateTemplate = (user, order) => {
-  let statusMessage = "Your order status has been updated.";
-  let emoji = "📦";
+  const statusMessages = {
+    Pending: 'Your order has been received and is awaiting confirmation.',
+    Processing: 'Our bakers have started preparing your order!',
+    Shipped: 'Great news! Your order is out for delivery and on its way to you.',
+    Delivered: 'Your order has been delivered! Enjoy your freshly baked treats.',
+    Cancelled: 'Your order has been cancelled. If you have questions, please contact our team.',
+  };
 
-  if (order.status === 'Processing') {
-    statusMessage = "Our bakers have started preparing your order!";
-    emoji = "👨‍🍳";
-  } else if (order.status === 'Shipped') {
-    statusMessage = "Great news! Your order is out for delivery and on its way to you.";
-    emoji = "🚚";
-  } else if (order.status === 'Delivered') {
-    statusMessage = "Your order has been delivered! We hope you enjoy your freshly baked treats.";
-    emoji = "✨";
-  } else if (order.status === 'Cancelled') {
-    statusMessage = "Your order has been cancelled. If you didn't request this or have questions, please contact us.";
-    emoji = "❌";
-  }
+  const safeStatus = escapeHtml(order?.status || 'Updated');
+  const statusMessage = statusMessages[order?.status] || 'Your order status has been updated.';
+  const safeName = escapeHtml(user?.name || 'Valued Customer');
+  const safeTracking = escapeHtml(order?.trackingId || '');
+  const trackUrl = `${getClientUrl()}/customer?tab=orders`;
 
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
-  const year = new Date().getFullYear();
-
-  return `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      ${baseEmailStyles}
-    </head>
-    <body>
-      <div class="container">
-        <div class="header">
-          <h1>BAKERY & CO.</h1>
-        </div>
-        <div class="content">
-          <h2>Order Update ${emoji}</h2>
-          <p>Hi <strong>${user.name}</strong>,</p>
-          <p>${statusMessage}</p>
-
-          <div class="order-details">
-            <p><strong>Order ID:</strong> #${order.trackingId}</p>
-            <p><strong>New Status:</strong> <span style="color: #8a9a5b; font-weight: bold;">${order.status}</span></p>
-          </div>
-
-          <a href="${clientUrl}/customer?tab=orders" class="btn">View Order Details</a>
-        </div>
-        <div class="footer">
-          <p>Bakery & Co. &copy; ${year}</p>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
+  return baseWrapper(`
+    <h2 style="color:${brandColor};font-family:Georgia,serif;margin-top:0;">Order Update</h2>
+    <p>Hi <strong>${safeName}</strong>,</p>
+    <p>${escapeHtml(statusMessage)}</p>
+    <div style="background-color:${brandColorLight};padding:18px;border-radius:8px;margin:20px 0;">
+      <p style="margin:6px 0;"><strong>Order ID:</strong> #${safeTracking}</p>
+      <p style="margin:6px 0;"><strong>New Status:</strong> <span style="color:${brandAccent};font-weight:bold;">${safeStatus}</span></p>
+    </div>
+    <a href="${escapeHtml(trackUrl)}" style="display:inline-block;padding:12px 24px;background-color:${brandAccent};color:#ffffff;text-decoration:none;font-weight:bold;border-radius:8px;margin-top:12px;">View Order Details</a>
+  `);
 };
