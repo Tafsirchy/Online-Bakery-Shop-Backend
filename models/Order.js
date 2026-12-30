@@ -51,13 +51,31 @@ const orderSchema = new mongoose.Schema({
   },
   paymentStatus: {
     type: String,
-    enum: ['Pending', 'Paid', 'Failed'],
+    enum: ['Pending', 'Paid', 'Failed', 'Refunded'],
     default: 'Pending'
   },
   status: {
     type: String,
     enum: ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'],
     default: 'Pending'
+  },
+  couponCode: {
+    type: String,
+    default: ''
+  },
+  fulfillmentType: {
+    type: String,
+    enum: ['delivery', 'pickup'],
+    default: 'delivery'
+  },
+  deliverySlot: {
+    type: String,
+    default: ''
+  },
+  orderNotes: {
+    type: String,
+    maxlength: 500,
+    default: ''
   },
   shippingAddress: {
     street: String,
@@ -74,6 +92,11 @@ const orderSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  stripeEventIds: {
+    type: [String],
+    default: [],
+    select: false
+  },
   inventoryUpdated: {
     type: Boolean,
     default: false
@@ -81,5 +104,9 @@ const orderSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ stripeSessionId: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);
