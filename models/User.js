@@ -11,7 +11,7 @@ const userSchema = new mongoose.Schema({
     required: [true, 'Please add an email'],
     unique: true,
     match: [
-      /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
+      /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/,
       'Please add a valid email'
     ]
   },
@@ -34,12 +34,14 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  createdAt: {
-    type: Date,
-    default: Date.now
+  resetPasswordToken: {
+    type: String,
+    select: false
   },
-  resetPasswordToken: String,
-  resetPasswordExpire: Date,
+  resetPasswordExpire: {
+    type: Date,
+    select: false
+  },
   wishlist: [{
     type: mongoose.Schema.ObjectId,
     ref: 'Product'
@@ -49,10 +51,10 @@ const userSchema = new mongoose.Schema({
 });
 
 
-// Encrypt password
-userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) {
-    next();
+// Encrypt password (Mongoose 9 async pre-hook: no `next` callback)
+userSchema.pre('save', async function() {
+  if (!this.isModified('password') || !this.password) {
+    return;
   }
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
