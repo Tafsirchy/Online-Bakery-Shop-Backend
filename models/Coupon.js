@@ -10,7 +10,9 @@ const couponSchema = new mongoose.Schema({
   },
   discount: {
     type: Number,
-    required: [true, 'Please add a discount percentage']
+    required: [true, 'Please add a discount percentage'],
+    min: [1, 'Discount must be at least 1%'],
+    max: [100, 'Discount cannot exceed 100%']
   },
   expiryDate: {
     type: Date,
@@ -18,7 +20,18 @@ const couponSchema = new mongoose.Schema({
   },
   minPurchase: {
     type: Number,
-    default: 0
+    default: 0,
+    min: [0, 'Minimum purchase cannot be negative']
+  },
+  usageLimit: {
+    type: Number,
+    default: null,
+    min: [1, 'Usage limit must be at least 1']
+  },
+  usedCount: {
+    type: Number,
+    default: 0,
+    min: [0, 'Used count cannot be negative']
   },
   isActive: {
     type: Boolean,
