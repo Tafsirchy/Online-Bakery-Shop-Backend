@@ -1,14 +1,26 @@
 const User = require('../models/User');
+const Product = require('../models/Product');
 const jwt = require('jsonwebtoken');
 const connectDB = require('../config/db');
-const axios = require('axios');
 const sendEmail = require('../services/mail.service');
 const { welcomeEmailTemplate, passwordResetTemplate } = require('../utils/emailTemplates');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const { OAuth2Client } = require('google-auth-library');
 
-const normalizeEmail = (value = '') => value.trim().toLowerCase();
+const normalizeEmail = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 const hasJwtSecret = () => Boolean(process.env.JWT_SECRET && process.env.JWT_SECRET.trim());
+const ALLOWED_ROLES = ['customer', 'manager', 'admin'];
+
+const getAllowedOrigins = () => {
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const clientUrl = (process.env.CLIENT_URL || '').trim().replace(/\/+$/, '');
+  const defaults = ['https://online-bakery-shop-frontend.vercel.app', 'http://localhost:3000'];
+  return new Set([...defaults, ...(clientUrl ? [clientUrl] : []), ...envOrigins]);
+};
 
 const sendAuthError = (res, err, fallbackMessage) => {
   const message = err?.message || fallbackMessage;
@@ -21,43 +33,74 @@ const sendAuthError = (res, err, fallbackMessage) => {
   }
 
   if (err?.name === 'ValidationError') {
-    return res.status(400).json({ success: false, message });
+    const firstMsg = Object.values(err.errors || {})[0]?.message || message;
+    return res.status(400).json({ success: false, message: firstMsg });
   }
 
-  // Surface DB connectivity issues messages.
   if (
     message.includes('buffering timed out') ||
     message.includes('Server selection timed out') ||
     message.includes('ECONNREFUSED') ||
     message.includes('querySrv')
   ) {
+    console.error('Database connectivity error:', message);
     return res.status(503).json({
       success: false,
-      message: 'Database unavailable. Please check if your IP is whitelisted in MongoDB Atlas.'
+      message: 'Service temporarily unavailable. Please try again shortly.'
     });
   }
 
-  return res.status(500).json({ success: false, message: message || fallbackMessage });
+  console.error('Auth error:', message);
+  return res.status(500).json({ success: false, message: fallbackMessage });
 };
 
-//  Register user
+const sendTokenResponse = (user, statusCode, res) => {
+  if (!hasJwtSecret()) {
+    return res.status(500).json({
+      success: false,
+      message: 'Server configuration error'
+    });
+  }
+
+  const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRE || '7d'
+  });
+
+  res.status(statusCode).json({
+    success: true,
+    token,
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      phone: user.phone || '',
+      address: user.address || ''
+    }
+  });
+};
+
+// @desc    Register user
 exports.register = async (req, res) => {
   try {
     await connectDB();
 
     const { name, email, password } = req.body || {};
-    const normalizedName = (name || '').trim();
+    const normalizedName = typeof name === 'string' ? name.trim() : '';
     const normalizedEmail = normalizeEmail(email);
 
-    if (!normalizedName || !normalizedEmail || !password) {
+    if (!normalizedName || !normalizedEmail || typeof password !== 'string' || !password) {
       return res.status(400).json({
         success: false,
         message: 'Please provide name, email, and password'
       });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters'
+      });
     }
 
     const existingUser = await User.findOne({ email: normalizedEmail });
@@ -66,24 +109,21 @@ exports.register = async (req, res) => {
     }
 
     if (!hasJwtSecret()) {
-      return res.status(500).json({
-        success: false,
-        message: 'Server configuration error: JWT secret is missing'
-      });
+      return res.status(500).json({ success: false, message: 'Server configuration error' });
     }
 
     const user = await User.create({
       name: normalizedName,
       email: normalizedEmail,
-      password
+      password,
+      role: 'customer'
     });
 
-    // Send Welcome Email
-    sendEmail({
+    await sendEmail({
       email: user.email,
-      subject: 'Welcome to Bakery & Co.! 🥐',
+      subject: 'Welcome to Bakery & Co.!',
       html: welcomeEmailTemplate(user.name)
-    }).catch(err => console.error('Welcome email failed:', err));
+    }).catch((err) => console.error('Welcome email failed:', err.message));
 
     sendTokenResponse(user, 201, res);
   } catch (err) {
@@ -91,7 +131,7 @@ exports.register = async (req, res) => {
   }
 };
 
-// Login user
+// @desc    Login user
 exports.login = async (req, res) => {
   try {
     await connectDB();
@@ -99,31 +139,17 @@ exports.login = async (req, res) => {
     const { email, password } = req.body || {};
     const normalizedEmail = normalizeEmail(email);
 
-    // Validate email & password
-    if (!normalizedEmail || !password) {
+    if (!normalizedEmail || typeof password !== 'string' || !password) {
       return res.status(400).json({ success: false, message: 'Please provide an email and password' });
     }
 
     if (!hasJwtSecret()) {
-      return res.status(500).json({
-        success: false,
-        message: 'Server configuration error: JWT secret is missing'
-      });
+      return res.status(500).json({ success: false, message: 'Server configuration error' });
     }
 
-    // Check for user
     const user = await User.findOne({ email: normalizedEmail }).select('+password');
 
-    if (!user) {
-      console.warn(`Auth: login attempt for unknown email=${normalizedEmail}`);
-      return res.status(401).json({ success: false, message: 'Invalid credentials' });
-    }
-
-    // Check if password matches
-    const isMatch = await user.matchPassword(password);
-
-    if (!isMatch) {
-      console.warn(`Auth: invalid password for email=${normalizedEmail}`);
+    if (!user || !(await user.matchPassword(password))) {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
 
@@ -135,126 +161,145 @@ exports.login = async (req, res) => {
 
 // @desc    Get current logged in user
 exports.getMe = async (req, res) => {
-  await connectDB();
-  const user = await User.findById(req.user.id);
-  res.status(200).json({ success: true, data: user });
+  try {
+    await connectDB();
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    res.status(200).json({ success: true, data: user });
+  } catch (err) {
+    return sendAuthError(res, err, 'Failed to fetch profile');
+  }
 };
 
-
-// @desc    Google login
-// @route   POST /api/auth/google
-// @access  Public
+// @desc    Google login (verifies id_token / audience / email_verified)
 exports.googleLogin = async (req, res) => {
   try {
     await connectDB();
-    const { idToken, accessToken, code } = req.body;
+    const { idToken, code } = req.body || {};
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+
+    if (!clientId) {
+      return res.status(500).json({ success: false, message: 'Google login is not configured on server' });
+    }
+
+    const gClient = new OAuth2Client(clientId, clientSecret);
     let userData;
 
-    if (code) {
-      // Prioritize the actual origin of the request, fallback to env, then localhost
-      const origin = (req.headers.origin || process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
-      const referer = req.headers.referer || '';
-      
-      // Explicitly construct the redirect URI to match what the frontend sends
-      let defaultRedirectUri = `${origin}/login`;
-      if (referer.includes('/register')) {
-        defaultRedirectUri = `${origin}/register`;
+    if (typeof code === 'string' && code.trim()) {
+      if (!clientSecret) {
+        return res.status(500).json({ success: false, message: 'Google login is not fully configured on server' });
       }
 
-      const redirectUri = req.body.redirectUri || defaultRedirectUri;
+      const allowedOrigins = getAllowedOrigins();
+      const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+      const safeOrigin = allowedOrigins.has(requestOrigin)
+        ? requestOrigin
+        : (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
-      const client = new OAuth2Client(
-        process.env.GOOGLE_CLIENT_ID,
-        process.env.GOOGLE_CLIENT_SECRET,
-        redirectUri
-      );
+      let safeRedirectUri = `${safeOrigin}/login`;
+      if (typeof req.body?.redirectUri === 'string') {
+        try {
+          const parsed = new URL(req.body.redirectUri);
+          const candidateOrigin = parsed.origin.replace(/\/+$/, '');
+          if (allowedOrigins.has(candidateOrigin) && (parsed.pathname === '/login' || parsed.pathname === '/register')) {
+            safeRedirectUri = `${candidateOrigin}${parsed.pathname}`;
+          }
+        } catch {
+          // fallback to safeRedirectUri
+        }
+      }
 
+      const exchangeClient = new OAuth2Client(clientId, clientSecret, safeRedirectUri);
       let tokens;
       try {
-        const response = await client.getToken(code);
+        const response = await exchangeClient.getToken(code.trim());
         tokens = response.tokens;
       } catch (tokenErr) {
         console.error('Google Token Exchange Error:', tokenErr.message);
         return res.status(401).json({
           success: false,
-          message: 'Google authorization code is invalid or has already been used. Please try logging in again.'
+          message: 'Google authorization code is invalid or expired. Please try again.'
         });
       }
 
-      const response = await axios.get(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${tokens.access_token}`);
-      userData = response.data;
-    } else if (idToken) {
-      const gClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+      if (!tokens.id_token) {
+        return res.status(401).json({ success: false, message: 'Google did not return a verifiable ID token.' });
+      }
+
       const ticket = await gClient.verifyIdToken({
-        idToken,
-        audience: process.env.GOOGLE_CLIENT_ID,
+        idToken: tokens.id_token,
+        audience: clientId,
       });
       userData = ticket.getPayload();
-    } else if (accessToken) {
-      // Fetch user info from Google API using access token
-      const response = await axios.get(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${accessToken}`);
-      userData = response.data;
+    } else if (typeof idToken === 'string' && idToken.trim()) {
+      const ticket = await gClient.verifyIdToken({
+        idToken: idToken.trim(),
+        audience: clientId,
+      });
+      userData = ticket.getPayload();
     } else {
-      return res.status(400).json({ success: false, message: 'Google Token is missing' });
+      return res.status(400).json({ success: false, message: 'Google ID token or authorization code is required' });
     }
 
-    const { name, email, sub: googleId } = userData;
+    if (!userData?.email || userData.email_verified !== true) {
+      return res.status(401).json({ success: false, message: 'Google account email is not verified.' });
+    }
 
-    let user = await User.findOne({ email: email.toLowerCase() });
+    const email = normalizeEmail(userData.email);
+    const name = typeof userData.name === 'string' && userData.name.trim() ? userData.name.trim() : email.split('@')[0];
+
+    let user = await User.findOne({ email });
 
     if (!user) {
       user = await User.create({
         name,
-        email: email.toLowerCase(),
-        password: crypto.randomBytes(16).toString('hex'),
+        email,
+        password: crypto.randomBytes(24).toString('hex'),
         role: 'customer'
       });
 
-      // Send Welcome Email asynchronously for new Google auth users
-      sendEmail({
+      await sendEmail({
         email: user.email,
-        subject: 'Welcome to Bakery & Co.! 🥐',
+        subject: 'Welcome to Bakery & Co.!',
         html: welcomeEmailTemplate(user.name)
-      }).catch(err => console.error('Welcome email failed:', err));
+      }).catch((err) => console.error('Welcome email failed:', err.message));
     }
 
     sendTokenResponse(user, 200, res);
   } catch (err) {
-    console.error('Google Login Error Details:', err);
-
-    let errorDetail = err.message;
-    if (err.response && err.response.data) {
-      errorDetail = JSON.stringify(err.response.data);
-    }
-
-    return res.status(500).json({
+    console.error('Google Login Error:', err.message);
+    return res.status(401).json({
       success: false,
-      message: `Google Login Error: ${errorDetail}`
+      message: 'Google sign-in could not be verified. Please try again.'
     });
   }
 };
 
-
-
-// @desc    Forgot password
-// @route   POST /api/auth/forgotpassword
-// @access  Public
+// @desc    Forgot password (prevents email enumeration)
 exports.forgotPassword = async (req, res) => {
   try {
     await connectDB();
-    const user = await User.findOne({ email: req.body.email });
-
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'There is no user with that email' });
+    const email = normalizeEmail(req.body?.email);
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
     }
 
-    // Get reset token
-    const resetToken = user.getResetPasswordToken();
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(200).json({
+        success: true,
+        data: 'If an account exists for that email, a password reset link has been sent.'
+      });
+    }
 
+    const resetToken = user.getResetPasswordToken();
     await user.save({ validateBeforeSave: false });
 
-    // Create reset url
-    const resetUrl = `${process.env.CLIENT_URL || 'http://localhost:3000'}/reset-password/${resetToken}`;
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    const resetUrl = `${clientUrl}/reset-password/${resetToken}`;
 
     try {
       await sendEmail({
@@ -262,46 +307,53 @@ exports.forgotPassword = async (req, res) => {
         subject: 'Password Reset Request - Bakery & Co.',
         html: passwordResetTemplate(resetUrl)
       });
-
-      res.status(200).json({ success: true, data: 'Email sent' });
     } catch (err) {
-      console.log(err);
+      console.error('Password reset email failed:', err.message);
       user.resetPasswordToken = undefined;
       user.resetPasswordExpire = undefined;
-
       await user.save({ validateBeforeSave: false });
-
-      return res.status(500).json({ success: false, message: 'Email could not be sent' });
+      return res.status(500).json({ success: false, message: 'Reset email could not be sent right now. Please try again later.' });
     }
+
+    res.status(200).json({
+      success: true,
+      data: 'If an account exists for that email, a password reset link has been sent.'
+    });
   } catch (err) {
     return sendAuthError(res, err, 'Forgot password failed');
   }
 };
 
 // @desc    Reset password
-// @route   PUT /api/auth/resetpassword/:resettoken
-// @access  Public
 exports.resetPassword = async (req, res) => {
   try {
     await connectDB();
+    const rawToken = typeof req.params.resettoken === 'string' ? req.params.resettoken.trim() : '';
+    const newPassword = req.body?.password;
 
-    // Get hashed token
+    if (!rawToken) {
+      return res.status(400).json({ success: false, message: 'Invalid reset token' });
+    }
+
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
+    }
+
     const resetPasswordToken = crypto
       .createHash('sha256')
-      .update(req.params.resettoken)
+      .update(rawToken)
       .digest('hex');
 
     const user = await User.findOne({
       resetPasswordToken,
       resetPasswordExpire: { $gt: Date.now() }
-    });
+    }).select('+resetPasswordToken +resetPasswordExpire');
 
     if (!user) {
       return res.status(400).json({ success: false, message: 'Invalid or expired token' });
     }
 
-    // Set new password
-    user.password = req.body.password;
+    user.password = newPassword;
     user.resetPasswordToken = undefined;
     user.resetPasswordExpire = undefined;
     await user.save();
@@ -312,179 +364,203 @@ exports.resetPassword = async (req, res) => {
   }
 };
 
-// Get token from model, create cookie and send response
-const sendTokenResponse = (user, statusCode, res) => {
-
-  if (!hasJwtSecret()) {
-    return res.status(500).json({
-      success: false,
-      message: 'Server configuration error: JWT secret is missing'
-    });
-  }
-
-  // Create token
-  const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRE || '30d'
-  });
-
-  res.status(statusCode).json({
-    success: true,
-    token,
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      role: user.role
-    }
-  });
-};
-
 // @desc    Update user details
-// @route   PUT /api/auth/updatedetails
-// @access  Private
 exports.updateDetails = async (req, res) => {
   try {
     await connectDB();
-    const fieldsToUpdate = {
-      name: req.body.name,
-      email: req.body.email,
-      phone: req.body.phone,
-      address: req.body.address
-    };
+    const fieldsToUpdate = {};
+    if (typeof req.body?.name === 'string' && req.body.name.trim()) {
+      fieldsToUpdate.name = req.body.name.trim();
+    }
+    if (typeof req.body?.phone === 'string') {
+      fieldsToUpdate.phone = req.body.phone.trim();
+    }
+    if (typeof req.body?.address === 'string') {
+      fieldsToUpdate.address = req.body.address.trim();
+    }
 
     const user = await User.findByIdAndUpdate(req.user.id, fieldsToUpdate, {
       new: true,
       runValidators: true
     });
 
-    res.status(200).json({
-      success: true,
-      data: user
-    });
+    res.status(200).json({ success: true, data: user });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    return sendAuthError(res, err, 'Failed to update profile');
   }
 };
 
 // @desc    Update password
-// @route   PUT /api/auth/updatepassword
-// @access  Private
 exports.updatePassword = async (req, res) => {
   try {
     await connectDB();
-    const user = await User.findById(req.user.id).select('+password');
+    const { currentPassword, newPassword } = req.body || {};
 
-    // Check current password
-    if (!(await user.matchPassword(req.body.currentPassword))) {
-      return res.status(401).json({ success: false, message: 'Password is incorrect' });
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      return res.status(400).json({ success: false, message: 'Please provide your current password' });
     }
 
-    user.password = req.body.newPassword;
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters' });
+    }
+
+    const user = await User.findById(req.user.id).select('+password');
+    if (!(await user.matchPassword(currentPassword))) {
+      return res.status(401).json({ success: false, message: 'Current password is incorrect' });
+    }
+
+    user.password = newPassword;
     await user.save();
 
     sendTokenResponse(user, 200, res);
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    return sendAuthError(res, err, 'Failed to update password');
   }
 };
 
 // @desc    Get user wishlist
-// @route   GET /api/auth/wishlist
-// @access  Private
 exports.getWishlist = async (req, res) => {
   try {
     await connectDB();
     const user = await User.findById(req.user.id).populate('wishlist');
-    res.status(200).json({ success: true, data: user.wishlist });
+    res.status(200).json({ success: true, data: user?.wishlist || [] });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({ success: false, message: 'Failed to load wishlist' });
   }
 };
 
 // @desc    Toggle item in wishlist
-// @route   POST /api/auth/wishlist/:productId
-// @access  Private
 exports.toggleWishlist = async (req, res) => {
   try {
     await connectDB();
-    const user = await User.findById(req.user.id);
     const productId = req.params.productId;
+    if (!mongoose.Types.ObjectId.isValid(productId)) {
+      return res.status(400).json({ success: false, message: 'Invalid product ID' });
+    }
 
+    const productExists = await Product.exists({ _id: productId });
+    if (!productExists) {
+      return res.status(404).json({ success: false, message: 'Product not found' });
+    }
+
+    const user = await User.findById(req.user.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    const isLiked = user.wishlist.some(id => id.toString() === productId);
+    const isLiked = user.wishlist.some((id) => id.toString() === productId);
+    const update = isLiked
+      ? { $pull: { wishlist: productId } }
+      : { $addToSet: { wishlist: productId } };
 
-    let updatedUser;
-    if (isLiked) {
-      updatedUser = await User.findByIdAndUpdate(
-        req.user.id,
-        { $pull: { wishlist: productId } },
-        { new: true }
-      ).populate('wishlist');
-    } else {
-      updatedUser = await User.findByIdAndUpdate(
-        req.user.id,
-        { $addToSet: { wishlist: productId } },
-        { new: true }
-      ).populate('wishlist');
+    const updatedUser = await User.findByIdAndUpdate(req.user.id, update, { new: true }).populate('wishlist');
+    res.status(200).json({ success: true, data: updatedUser.wishlist });
+  } catch (err) {
+    res.status(400).json({ success: false, message: 'Failed to update wishlist' });
+  }
+};
+
+// @desc    Merge guest wishlist items into user wishlist on login
+exports.mergeWishlist = async (req, res) => {
+  try {
+    await connectDB();
+    const rawIds = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+    const validIds = rawIds.filter((id) => mongoose.Types.ObjectId.isValid(String(id)));
+    if (validIds.length === 0) {
+      const user = await User.findById(req.user.id).populate('wishlist');
+      return res.status(200).json({ success: true, data: user?.wishlist || [] });
     }
+
+    const existingProducts = await Product.find({ _id: { $in: validIds } }).select('_id');
+    const verifiedIds = existingProducts.map((p) => p._id);
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user.id,
+      { $addToSet: { wishlist: { $each: verifiedIds } } },
+      { new: true }
+    ).populate('wishlist');
 
     res.status(200).json({ success: true, data: updatedUser.wishlist });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({ success: false, message: 'Failed to sync wishlist' });
   }
 };
-// @desc    Get all users
-// @route   GET /api/auth/users
-// @access  Private (Admin)
+
+// @desc    Get all users (Admin/Manager)
 exports.getUsers = async (req, res) => {
   try {
     await connectDB();
-    const users = await User.find().sort('-createdAt');
-    res.status(200).json({ success: true, count: users.length, data: users });
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 100));
+    const skip = (page - 1) * limit;
+
+    const total = await User.countDocuments();
+    const users = await User.find().sort('-createdAt').skip(skip).limit(limit);
+    res.status(200).json({ success: true, count: users.length, total, data: users });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({ success: false, message: 'Failed to fetch users' });
   }
 };
 
-// @desc    Update user role
-// @route   PUT /api/auth/users/:id/role
-// @access  Private (Admin)
+// @desc    Update user role (Admin only)
 exports.updateUserRole = async (req, res) => {
   try {
     await connectDB();
-    const user = await User.findByIdAndUpdate(req.params.id, { role: req.body.role }, {
-      new: true,
-      runValidators: true
-    });
+    const { role } = req.body || {};
 
+    if (!ALLOWED_ROLES.includes(role)) {
+      return res.status(400).json({ success: false, message: 'Invalid role specified' });
+    }
+
+    if (String(req.params.id) === String(req.user.id)) {
+      return res.status(400).json({ success: false, message: 'You cannot change your own role' });
+    }
+
+    const targetUser = await User.findById(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (targetUser.role === 'admin' && role !== 'admin') {
+      const adminCount = await User.countDocuments({ role: 'admin' });
+      if (adminCount <= 1) {
+        return res.status(400).json({ success: false, message: 'Cannot demote the last remaining admin' });
+      }
+    }
+
+    targetUser.role = role;
+    await targetUser.save({ validateBeforeSave: false });
+
+    res.status(200).json({ success: true, data: targetUser });
+  } catch (err) {
+    res.status(400).json({ success: false, message: 'Failed to update user role' });
+  }
+};
+
+// @desc    Delete user (Admin only)
+exports.deleteUser = async (req, res) => {
+  try {
+    await connectDB();
+
+    if (String(req.params.id) === String(req.user.id)) {
+      return res.status(400).json({ success: false, message: 'You cannot delete your own account' });
+    }
+
+    const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    res.status(200).json({ success: true, data: user });
-  } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
-  }
-};
-
-// @desc    Delete user
-// @route   DELETE /api/auth/users/:id
-// @access  Private (Admin)
-exports.deleteUser = async (req, res) => {
-  try {
-    await connectDB();
-    const user = await User.findById(req.params.id);
-
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.role === 'admin') {
+      const adminCount = await User.countDocuments({ role: 'admin' });
+      if (adminCount <= 1) {
+        return res.status(400).json({ success: false, message: 'Cannot delete the last remaining admin' });
+      }
     }
 
     await user.deleteOne();
     res.status(200).json({ success: true, data: {} });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    res.status(400).json({ success: false, message: 'Failed to delete user' });
   }
 };
