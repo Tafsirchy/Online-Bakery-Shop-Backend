@@ -1,15 +1,16 @@
 const express = require('express');
-const { 
-  register, 
-  login, 
-  getMe, 
-  forgotPassword, 
-  resetPassword, 
-  googleLogin, 
-  updateDetails, 
-  updatePassword, 
-  getWishlist, 
+const {
+  register,
+  login,
+  getMe,
+  forgotPassword,
+  resetPassword,
+  googleLogin,
+  updateDetails,
+  updatePassword,
+  getWishlist,
   toggleWishlist,
+  mergeWishlist,
   getUsers,
   updateUserRole,
   deleteUser
@@ -28,11 +29,14 @@ router.post('/google', googleLogin);
 router.put('/updatedetails', protect, updateDetails);
 router.put('/updatepassword', protect, updatePassword);
 router.get('/wishlist', protect, getWishlist);
+router.post('/wishlist/merge', protect, mergeWishlist);
 router.post('/wishlist/:productId', protect, toggleWishlist);
 
-// Admin and Manager routes
+// Staff user listing
 router.get('/users', protect, authorize('admin', 'manager'), getUsers);
-router.put('/users/:id/role', protect, authorize('admin', 'manager'), updateUserRole);
-router.delete('/users/:id', protect, authorize('admin', 'manager'), deleteUser);
+
+// Admin-only privilege & deletion controls (fixes manager privilege escalation)
+router.put('/users/:id/role', protect, authorize('admin'), updateUserRole);
+router.delete('/users/:id', protect, authorize('admin'), deleteUser);
 
 module.exports = router;
